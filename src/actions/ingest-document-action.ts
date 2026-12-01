@@ -24,6 +24,20 @@ export interface IngestActionResult {
   newCount?: number;
 }
 
+/**
+ * Checks whether two wallet names refer to the same account (including common BCA aliases).
+ */
+function isSameWalletAlias(a?: string | null, b?: string | null): boolean {
+  const normA = a?.toLowerCase().trim();
+  const normB = b?.toLowerCase().trim();
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  return (
+    (normA === "bca (baim)" && normB === "bca") ||
+    (normA === "bca" && normB === "bca (baim)")
+  );
+}
+
 export async function ingestDocumentAction(formData: FormData): Promise<IngestActionResult> {
   try {
     const file = formData.get("file") as File | null;
@@ -277,11 +291,18 @@ export async function ingestDocumentAction(formData: FormData): Promise<IngestAc
                   if (
                     aiTx.type === "TRANSFER" &&
                     aiTx.targetWalletName &&
-                    aiTx.targetWalletName.toLowerCase() !== match.sourceWalletName.toLowerCase() &&
+                    !isSameWalletAlias(aiTx.targetWalletName, match.sourceWalletName) &&
                     !match.targetWalletName
                   ) {
-                    match.type = "TRANSFER";
-                    match.targetWalletName = aiTx.targetWalletName;
+                    if (match.type === "INCOME") {
+                      // Bank credit (incoming money) treated as transfer: bank account is the receiver/target!
+                      match.type = "TRANSFER";
+                      match.targetWalletName = match.sourceWalletName;
+                      match.sourceWalletName = aiTx.targetWalletName;
+                    } else {
+                      match.type = "TRANSFER";
+                      match.targetWalletName = aiTx.targetWalletName;
+                    }
                   }
                   if (aiTx.isDuplicate) {
                     match.isDuplicate = true;
@@ -359,8 +380,7 @@ export async function ingestDocumentAction(formData: FormData): Promise<IngestAc
         extractedList = geminiResult.transactions.map((t, idx) => {
           const isSelfTarget =
             t.type === "TRANSFER" &&
-            Boolean(t.targetWalletName) &&
-            t.targetWalletName?.toLowerCase() === t.sourceWalletName?.toLowerCase();
+            isSameWalletAlias(t.sourceWalletName, t.targetWalletName);
           return {
             id: `pdf-${Date.now()}-${idx}`,
             sourceWalletName: t.sourceWalletName,

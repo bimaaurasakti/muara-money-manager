@@ -138,17 +138,28 @@ export function calculateRunningBalances(
       setBal(tx.accountId, tx.accountName, newSourceBal);
       resultMap.set(tx.id, { sourceBalance: newSourceBal, targetBalance: null });
     } else if (tx.type === "TRANSFER") {
-      const newSourceBal = currentSourceBal - tx.amount;
-      setBal(tx.accountId, tx.accountName, newSourceBal);
+      const isSelfTransfer =
+        Boolean(tx.accountId && tx.targetAccountId && tx.accountId === tx.targetAccountId) ||
+        Boolean(tx.accountName && tx.targetAccountName && tx.accountName.toLowerCase() === tx.targetAccountName.toLowerCase());
 
-      let newTargetBal: number | null = null;
-      if (tx.targetAccountId || tx.targetAccountName) {
-        const currentTargetBal = getBal(tx.targetAccountId, tx.targetAccountName);
-        newTargetBal = currentTargetBal + tx.amount;
-        setBal(tx.targetAccountId, tx.targetAccountName, newTargetBal);
+      if (isSelfTransfer) {
+        // Self-transfer is a net-zero transfer within the exact same account.
+        // It must NOT deduct from source balance and leave it negative!
+        setBal(tx.accountId, tx.accountName, currentSourceBal);
+        resultMap.set(tx.id, { sourceBalance: currentSourceBal, targetBalance: currentSourceBal });
+      } else {
+        const newSourceBal = currentSourceBal - tx.amount;
+        setBal(tx.accountId, tx.accountName, newSourceBal);
+
+        let newTargetBal: number | null = null;
+        if (tx.targetAccountId || tx.targetAccountName) {
+          const currentTargetBal = getBal(tx.targetAccountId, tx.targetAccountName);
+          newTargetBal = currentTargetBal + tx.amount;
+          setBal(tx.targetAccountId, tx.targetAccountName, newTargetBal);
+        }
+
+        resultMap.set(tx.id, { sourceBalance: newSourceBal, targetBalance: newTargetBal });
       }
-
-      resultMap.set(tx.id, { sourceBalance: newSourceBal, targetBalance: newTargetBal });
     }
   }
 

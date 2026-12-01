@@ -25,9 +25,22 @@ export async function extractPdfRawText(buffer: Buffer): Promise<string> {
   try {
     // Dynamic import to support both ESM and CommonJS Next.js server runtime
     const pdfModule = await import("pdf-parse");
+
+    // Support pdf-parse v2 class PDFParse
+    if (typeof (pdfModule as any).PDFParse === "function") {
+      const parser = new (pdfModule as any).PDFParse({ data: buffer });
+      const res = await parser.getText();
+      return res?.text || "";
+    }
+
+    // Support pdf-parse v1 default callable function
     const pdfParser = (pdfModule as any).default || pdfModule;
-    const data = await pdfParser(buffer);
-    return data.text || "";
+    if (typeof pdfParser === "function") {
+      const data = await pdfParser(buffer);
+      return data?.text || "";
+    }
+
+    return "";
   } catch (error) {
     console.error("[PdfParser] Failed to extract raw text from PDF:", error);
     return "";
@@ -35,7 +48,7 @@ export async function extractPdfRawText(buffer: Buffer): Promise<string> {
 }
 
 /**
- * Parses Indonesian currency strings like "10.000,00" or "24.526.500" into numeric IDR and cents.
+ * Parses Indonesian currency strings like "10.000,00", "17,074,000.00", or "93.65" into numeric IDR and cents.
  */
 export function parseIndonesianCurrency(rawStr: string): { amount: number; amountCents: number } {
   if (!rawStr) return { amount: 0, amountCents: 0 };
@@ -43,8 +56,37 @@ export function parseIndonesianCurrency(rawStr: string): { amount: number; amoun
   // Clean spaces and currency prefixes
   let s = rawStr.replace(/Rp\.?/gi, "").trim();
   
-  // Replace dots (thousand separators) and replace comma with dot for decimals
-  s = s.replace(/\./g, "").replace(/,/g, ".");
+  // Adaptive detection of thousand and decimal separators
+  const lastComma = s.lastIndexOf(",");
+  const lastDot = s.lastIndexOf(".");
+
+  if (lastComma !== -1 && lastDot !== -1) {
+    if (lastComma > lastDot) {
+      // e.g. "24.526.500,00" -> dot is thousand, comma is decimal
+      s = s.replace(/\./g, "").replace(/,/g, ".");
+    } else {
+      // e.g. "17,074,000.00" -> comma is thousand, dot is decimal
+      s = s.replace(/,/g, "");
+    }
+  } else if (lastComma !== -1) {
+    // Only comma exists
+    if (/,\d{2}$/.test(s)) {
+      // e.g. "10000,00" or "93,65" -> comma is decimal
+      s = s.replace(/,/g, ".");
+    } else {
+      // e.g. "10,000" or "10,000,000" -> comma is thousand
+      s = s.replace(/,/g, "");
+    }
+  } else if (lastDot !== -1) {
+    // Only dot exists
+    if (/\.\d{2}$/.test(s) && !/\.\d{3}/.test(s)) {
+      // e.g. "93.65" -> dot is decimal
+    } else {
+      // e.g. "50.000" or "1.000.000" -> dot is thousand
+      s = s.replace(/\./g, "");
+    }
+  }
+
   const num = parseFloat(s);
   const amount = isNaN(num) ? 0 : Math.abs(num);
   return {
@@ -113,9 +155,9 @@ export function parseBcaPdfStatement(
   }
 
   // 2. Extract Transactions
-  // BCA row pattern typically starts with DD/MM
+  // BCA row pattern typically starts with DD/MM, or preceded by whitespace in inline snippets
   const transactions: CandidateTransaction[] = [];
-  const dateRegex = /^(\d{2})\/(\d{2})\b/;
+  const dateRegex = /(?:^|(?<=\s))(\d{2})\/(\d{2})\b/;
 
   let currentTx: {
     date: string;
@@ -145,7 +187,13 @@ export function parseBcaPdfStatement(
 
       const [, dd, mm] = dateMatch;
       const isoDate = `${detectedYear}-${mm}-${dd}`;
-      const restOfLine = line.slice(dateMatch[0].length).trim();
+      const restOfLine = line.slice(dateMatch.index! + dateMatch[0].length).trim();
+
+      // Skip starting balance row (e.g. "01/08 SALDO AWAL 6,155,000.57")
+      if (restOfLine.toUpperCase().startsWith("SALDO AWAL")) {
+        currentTx = null;
+        continue;
+      }
 
       currentTx = {
         date: isoDate,
@@ -225,36 +273,63 @@ function checkAndExtractBcaMutation(
   line: string,
   tx: { remarks: string[]; amountCents: number; type: "INCOME" | "EXPENSE" | "TRANSFER" }
 ) {
-  // Regex to look for mutation amount and saldo:
-  // e.g. "0950 10.000,00 150.000.000,00" or "24.526.500,00 CR 174.526.500,00"
-  // or "100.000,00 500.000,00"
-  const mutationMatch = line.match(
-    /(?:(\d{4})\s+)?([\d.,]+)\s*(CR|DB)?\s+([\d.,]+)\s*$/i
-  );
-
-  if (mutationMatch) {
-    const rawRemarksPrefix = line.slice(0, mutationMatch.index).trim();
+  // 1. Two-number pattern at end: (Branch Code)? (Mutation Amount) (CR|DB)? (Running Balance)
+  // Lookbehind ensures we match standalone numeric amounts, not alphanumeric codes like WS95051
+  const twoMatch = line.match(/(?<=\s|^)(?:(\d{4})\s+)?([\d.,]+)\s*(CR|DB)?\s+([\d.,]+)\s*$/i);
+  if (twoMatch) {
+    const rawRemarksPrefix = line.slice(0, twoMatch.index).trim();
     if (rawRemarksPrefix) {
       tx.remarks.push(rawRemarksPrefix);
     }
 
-    const rawAmount = mutationMatch[2];
-    const indicator = (mutationMatch[3] || "").toUpperCase();
+    const rawAmount = twoMatch[2];
+    const indicator = (twoMatch[3] || "").toUpperCase();
     const { amountCents } = parseIndonesianCurrency(rawAmount);
 
     tx.amountCents = amountCents;
-    tx.type = indicator === "CR" ? "INCOME" : "EXPENSE";
-  } else {
-    // Check if line is purely an amount with CR/DB without saldo suffix
-    const standaloneMatch = line.match(/^([\d.,]+)\s*(CR|DB)\s*$/i);
-    if (standaloneMatch) {
-      const { amountCents } = parseIndonesianCurrency(standaloneMatch[1]);
-      tx.amountCents = amountCents;
-      tx.type = standaloneMatch[2].toUpperCase() === "CR" ? "INCOME" : "EXPENSE";
+
+    let isIncome = false;
+    if (indicator === "CR") {
+      isIncome = true;
+    } else if (indicator === "DB") {
+      isIncome = false;
     } else {
-      tx.remarks.push(line);
+      const fullText = (tx.remarks.join(" ") + " " + line).toUpperCase();
+      isIncome = fullText.includes("CR") || fullText.includes("BUNGA");
     }
+    tx.type = isIncome ? "INCOME" : "EXPENSE";
+    return;
   }
+
+  // 2. Single-number pattern at end: (Mutation Amount) (CR|DB)?
+  const oneMatch = line.match(/(?<=\s|^)([\d.,]+)\s*(CR|DB)?\s*$/i);
+  if (oneMatch) {
+    const rawRemarksPrefix = line.slice(0, oneMatch.index).trim();
+    if (rawRemarksPrefix) {
+      tx.remarks.push(rawRemarksPrefix);
+    }
+
+    const rawAmount = oneMatch[1];
+    const indicator = (oneMatch[2] || "").toUpperCase();
+    const { amountCents } = parseIndonesianCurrency(rawAmount);
+
+    tx.amountCents = amountCents;
+
+    let isIncome = false;
+    if (indicator === "CR") {
+      isIncome = true;
+    } else if (indicator === "DB") {
+      isIncome = false;
+    } else {
+      const fullText = (tx.remarks.join(" ") + " " + line).toUpperCase();
+      isIncome = fullText.includes("CR") || fullText.includes("BUNGA");
+    }
+    tx.type = isIncome ? "INCOME" : "EXPENSE";
+    return;
+  }
+
+  // Otherwise, line is part of multiline remarks/description
+  tx.remarks.push(line);
 }
 
 /**
