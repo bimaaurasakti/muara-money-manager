@@ -17,6 +17,7 @@ export interface AccountOption {
   name: string;
   type: string;
   accountNumber?: string | null;
+  currentBalance?: number;
 }
 
 export interface WalletSelectorProps {

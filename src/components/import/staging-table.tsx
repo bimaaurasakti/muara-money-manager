@@ -7,6 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { TabularCurrency } from "@/components/ui/tabular-currency";
 import { ContraPairTether } from "@/components/ui/contra-pair-tether";
+import { Input } from "@/components/ui/input";
+import { AccountOption } from "@/components/import/wallet-selector";
+import { simulateStagingBalances } from "@/lib/reconciliation/balance-simulator";
+import { fromCents, toCents } from "@/lib/money";
 import {
   Select,
   SelectContent,
@@ -21,16 +25,30 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Trash2, CheckCircle2, RotateCcw, Building2, HelpCircle, ArrowDown, ArrowUp } from "lucide-react";
+import {
+  Trash2,
+  CheckCircle2,
+  RotateCcw,
+  Building2,
+  HelpCircle,
+  ArrowDown,
+  ArrowUp,
+  Pencil,
+  Check,
+  X,
+  Wallet,
+} from "lucide-react";
 
 export interface StagingTableProps {
   availableWallets?: string[];
+  accounts?: AccountOption[];
   onCommit: () => Promise<void>;
   isCommitting?: boolean;
 }
 
 export function StagingTable({
   availableWallets = [],
+  accounts = [],
   onCommit,
   isCommitting = false,
 }: StagingTableProps) {
@@ -51,6 +69,52 @@ export function StagingTable({
   const [bulkWallet, setBulkWallet] = React.useState<string>("");
   const [ambiguousRowId, setAmbiguousRowId] = React.useState<string | null>(null);
   const [sortOrder, setSortOrder] = React.useState<"desc" | "asc">("desc");
+  const [manualStartingBalances, setManualStartingBalances] = React.useState<Record<string, number>>({});
+  const [editingWalletKey, setEditingWalletKey] = React.useState<string | null>(null);
+  const [editBalanceInput, setEditBalanceInput] = React.useState<string>("");
+
+  const startingBalancesCents = React.useMemo(() => {
+    const map: Record<string, number> = {};
+    for (const acc of accounts) {
+      map[acc.name.toLowerCase()] = acc.currentBalance ?? 0;
+    }
+    for (const [key, val] of Object.entries(manualStartingBalances)) {
+      map[key] = val;
+    }
+    return map;
+  }, [accounts, manualStartingBalances]);
+
+  const simulation = React.useMemo(() => {
+    return simulateStagingBalances({
+      transactions,
+      selectedRowIds,
+      startingBalancesCents,
+    });
+  }, [transactions, selectedRowIds, startingBalancesCents]);
+
+  const handleStartEditBalance = (walletName: string, currentStartCents: number) => {
+    setEditingWalletKey(walletName.toLowerCase());
+    setEditBalanceInput(String(fromCents(currentStartCents)));
+  };
+
+  const handleSaveEditBalance = (walletKey: string) => {
+    const parsed = Number(editBalanceInput.replace(/,/g, "."));
+    if (!Number.isNaN(parsed) && Number.isFinite(parsed)) {
+      setManualStartingBalances((prev) => ({
+        ...prev,
+        [walletKey]: toCents(parsed),
+      }));
+    }
+    setEditingWalletKey(null);
+  };
+
+  const handleResetManualBalance = (walletKey: string) => {
+    setManualStartingBalances((prev) => {
+      const next = { ...prev };
+      delete next[walletKey];
+      return next;
+    });
+  };
 
   const sortedTransactions = React.useMemo(() => {
     return [...transactions].sort((a, b) => {
@@ -207,6 +271,113 @@ export function StagingTable({
         </div>
       </div>
 
+      {/* Wallet Running Balance Simulation Summary */}
+      {simulation.walletSummaries.length > 0 && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {simulation.walletSummaries.map((summary) => {
+            const walletKey = summary.walletName.toLowerCase();
+            const isOverridden = walletKey in manualStartingBalances;
+            const isEditing = editingWalletKey === walletKey;
+
+            return (
+              <div
+                key={walletKey}
+                className="artisan-card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 border-emerald-500/15 bg-emerald-500/[0.02]"
+              >
+                <div className="flex items-center gap-2">
+                  <Wallet className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <div>
+                    <div className="text-xs font-mono font-semibold text-slate-200 flex items-center gap-1.5">
+                      <span>{summary.walletName}</span>
+                      {isOverridden && (
+                        <span className="px-1.5 py-0.2 rounded bg-amber-500/10 border border-amber-500/25 text-[10px] text-amber-300">
+                          Manual
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-400 font-sans">
+                      {summary.selectedCount} transaksi dipilih
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  {isEditing ? (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] text-slate-400 font-mono">Rp</span>
+                      <Input
+                        type="number"
+                        step="any"
+                        value={editBalanceInput}
+                        onChange={(e) => setEditBalanceInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") handleSaveEditBalance(walletKey);
+                          if (e.key === "Escape") setEditingWalletKey(null);
+                        }}
+                        className="h-7 w-32 text-xs font-mono bg-slate-900 border-emerald-500/40 px-2"
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleSaveEditBalance(walletKey)}
+                        className="p-1 rounded bg-emerald-500/20 text-emerald-400 hover:bg-emerald-500/30"
+                        title="Simpan saldo awal simulasi"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingWalletKey(null)}
+                        className="p-1 rounded bg-white/5 text-slate-400 hover:text-white"
+                        title="Batal"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-1.5 text-xs">
+                      <span className="text-slate-400">Awal:</span>
+                      <TabularCurrency cents={summary.startingBalanceCents} size="sm" color="muted" />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleStartEditBalance(summary.walletName, summary.startingBalanceCents)
+                        }
+                        className="p-1 rounded text-slate-400 hover:text-emerald-400 hover:bg-white/5 transition-colors"
+                        title="Ubah saldo awal untuk simulasi"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+                      {isOverridden && (
+                        <button
+                          type="button"
+                          onClick={() => handleResetManualBalance(walletKey)}
+                          className="p-1 rounded text-amber-400 hover:text-amber-300 hover:bg-amber-500/10 transition-colors"
+                          title="Kembalikan ke saldo database"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  <span className="text-slate-600 font-mono text-xs">➔</span>
+
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-slate-400">Proyeksi:</span>
+                    <TabularCurrency
+                      cents={summary.projectedBalanceCents}
+                      size="sm"
+                      color={summary.projectedBalanceCents < 0 ? "expense" : "income"}
+                    />
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
       {/* Main Staging Table */}
       <div className="artisan-card p-0 overflow-hidden">
         <Table>
@@ -239,6 +410,7 @@ export function StagingTable({
               <TableHead className="w-36 px-3 py-2.5">Lokasi Wallet</TableHead>
               <TableHead className="px-3 py-2.5">Keterangan Mutasi</TableHead>
               <TableHead className="w-32 px-3 py-2.5 text-right">Nominal</TableHead>
+              <TableHead className="w-36 px-3 py-2.5 text-right">Simulasi Saldo</TableHead>
               <TableHead className="w-24 px-3 py-2.5 text-center">Tipe</TableHead>
               <TableHead className="w-56 px-3 py-2.5">Status Transfer</TableHead>
               <TableHead className="w-10 px-3 py-2.5 text-center"></TableHead>
@@ -247,6 +419,7 @@ export function StagingTable({
           <TableBody>
             {sortedTransactions.map((tx) => {
               const isSelected = selectedRowIds.includes(tx.id);
+              const rowBal = simulation.rowBalances[tx.id];
               return (
                 <TableRow
                   key={tx.id}
@@ -305,6 +478,32 @@ export function StagingTable({
                       }
                       showSign={tx.type !== "TRANSFER"}
                     />
+                  </TableCell>
+
+                  <TableCell
+                    className="px-3 py-2.5 text-right whitespace-nowrap"
+                    title={
+                      rowBal && !rowBal.applied
+                        ? "Baris tidak dicentang / duplikat — tidak mengubah saldo"
+                        : undefined
+                    }
+                  >
+                    {rowBal ? (
+                      <TabularCurrency
+                        cents={rowBal.balanceAfterCents}
+                        size="sm"
+                        color={
+                          rowBal.balanceAfterCents < 0
+                            ? "expense"
+                            : rowBal.applied
+                            ? "default"
+                            : "muted"
+                        }
+                        className={!rowBal.applied ? "opacity-55" : undefined}
+                      />
+                    ) : (
+                      <span className="text-xs font-mono text-slate-500">-</span>
+                    )}
                   </TableCell>
 
                   <TableCell className="px-3 py-2.5 text-center whitespace-nowrap">

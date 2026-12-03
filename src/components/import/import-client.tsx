@@ -361,6 +361,7 @@ export function ImportClient({ accounts }: ImportClientProps) {
                 onCommit={handleCommit}
                 isCommitting={isCommitting}
                 availableWallets={availableWalletNames}
+                accounts={accounts}
               />
             </div>
           )}
