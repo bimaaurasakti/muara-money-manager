@@ -284,9 +284,16 @@ export async function ingestDocumentAction(formData: FormData): Promise<IngestAc
 
             if (geminiResult && Array.isArray(geminiResult.transactions)) {
               for (const aiTx of geminiResult.transactions) {
-                const match = extractedList.find(
-                  (lt) => lt.date === aiTx.date && lt.amountCents === aiTx.amountCents
-                );
+                const match =
+                  extractedList.find(
+                    (lt) =>
+                      lt.date === aiTx.date &&
+                      lt.amountCents === aiTx.amountCents &&
+                      (aiTx.type === "INCOME" ? lt.type === "INCOME" : lt.type !== "INCOME")
+                  ) ||
+                  extractedList.find(
+                    (lt) => lt.date === aiTx.date && lt.amountCents === aiTx.amountCents
+                  );
                 if (match) {
                   if (
                     aiTx.type === "TRANSFER" &&

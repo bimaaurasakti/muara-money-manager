@@ -178,8 +178,13 @@ export async function extractTransactionsWithGemini(params: {
           };
         });
 
-        // Apply server-level deduplication for DANA split payments
-        const deduplicated = deduplicateDanaTransactions(transactions);
+        // Apply server-level deduplication only for DANA e-wallet split payments
+        const isDanaAccount =
+          detectedAccountName.toLowerCase().includes("dana") ||
+          Boolean(params.selectedWalletName?.toLowerCase().includes("dana"));
+        const deduplicated = isDanaAccount
+          ? deduplicateDanaTransactions(transactions)
+          : transactions;
 
         return {
           detectedAccountName,

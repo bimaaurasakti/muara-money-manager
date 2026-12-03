@@ -207,11 +207,14 @@ export function parseBcaPdfStatement(
       }
     } else if (currentTx) {
       // If footer/summary is reached, terminate table parsing
+      const upperLine = line.toUpperCase();
       if (
-        line.includes("BERSAMBUNG KE HALAMAN") ||
-        line.includes("SALDO AWAL") ||
-        line.includes("TOTAL MUTASI") ||
-        line.includes("SALDO AKHIR")
+        upperLine.includes("BERSAMBUNG KE HALAMAN") ||
+        upperLine.includes("SALDO AWAL") ||
+        upperLine.includes("TOTAL MUTASI") ||
+        upperLine.includes("MUTASI CR") ||
+        upperLine.includes("MUTASI DB") ||
+        upperLine.includes("SALDO AKHIR")
       ) {
         if (currentTx.amountCents > 0) {
           transactions.push({
@@ -275,7 +278,7 @@ function checkAndExtractBcaMutation(
 ) {
   // 1. Two-number pattern at end: (Branch Code)? (Mutation Amount) (CR|DB)? (Running Balance)
   // Lookbehind ensures we match standalone numeric amounts, not alphanumeric codes like WS95051
-  const twoMatch = line.match(/(?<=\s|^)(?:(\d{4})\s+)?([\d.,]+)\s*(CR|DB)?\s+([\d.,]+)\s*$/i);
+  const twoMatch = line.match(/(?<=\s|^)(?:(\d{4})\s+)?(\d[\d.,]*)\s*(CR|DB)?\s+(\d[\d.,]*)\s*$/i);
   if (twoMatch) {
     const rawRemarksPrefix = line.slice(0, twoMatch.index).trim();
     if (rawRemarksPrefix) {
@@ -286,23 +289,25 @@ function checkAndExtractBcaMutation(
     const indicator = (twoMatch[3] || "").toUpperCase();
     const { amountCents } = parseIndonesianCurrency(rawAmount);
 
-    tx.amountCents = amountCents;
+    if (amountCents > 0) {
+      tx.amountCents = amountCents;
 
-    let isIncome = false;
-    if (indicator === "CR") {
-      isIncome = true;
-    } else if (indicator === "DB") {
-      isIncome = false;
-    } else {
-      const fullText = (tx.remarks.join(" ") + " " + line).toUpperCase();
-      isIncome = fullText.includes("CR") || fullText.includes("BUNGA");
+      let isIncome = false;
+      if (indicator === "CR") {
+        isIncome = true;
+      } else if (indicator === "DB") {
+        isIncome = false;
+      } else {
+        const fullText = (tx.remarks.join(" ") + " " + line).toUpperCase();
+        isIncome = fullText.includes("CR") || fullText.includes("BUNGA");
+      }
+      tx.type = isIncome ? "INCOME" : "EXPENSE";
     }
-    tx.type = isIncome ? "INCOME" : "EXPENSE";
     return;
   }
 
   // 2. Single-number pattern at end: (Mutation Amount) (CR|DB)?
-  const oneMatch = line.match(/(?<=\s|^)([\d.,]+)\s*(CR|DB)?\s*$/i);
+  const oneMatch = line.match(/(?<=\s|^)(\d[\d.,]*)\s*(CR|DB)?\s*$/i);
   if (oneMatch) {
     const rawRemarksPrefix = line.slice(0, oneMatch.index).trim();
     if (rawRemarksPrefix) {
@@ -313,18 +318,20 @@ function checkAndExtractBcaMutation(
     const indicator = (oneMatch[2] || "").toUpperCase();
     const { amountCents } = parseIndonesianCurrency(rawAmount);
 
-    tx.amountCents = amountCents;
+    if (amountCents > 0) {
+      tx.amountCents = amountCents;
 
-    let isIncome = false;
-    if (indicator === "CR") {
-      isIncome = true;
-    } else if (indicator === "DB") {
-      isIncome = false;
-    } else {
-      const fullText = (tx.remarks.join(" ") + " " + line).toUpperCase();
-      isIncome = fullText.includes("CR") || fullText.includes("BUNGA");
+      let isIncome = false;
+      if (indicator === "CR") {
+        isIncome = true;
+      } else if (indicator === "DB") {
+        isIncome = false;
+      } else {
+        const fullText = (tx.remarks.join(" ") + " " + line).toUpperCase();
+        isIncome = fullText.includes("CR") || fullText.includes("BUNGA");
+      }
+      tx.type = isIncome ? "INCOME" : "EXPENSE";
     }
-    tx.type = isIncome ? "INCOME" : "EXPENSE";
     return;
   }
 

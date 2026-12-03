@@ -203,19 +203,24 @@ export function deduplicateDanaTransactions<T extends {
   date: string;
   time?: string | null;
   amountCents: number;
+  type?: string;
   description: string;
 }>(items: T[]): T[] {
   const seen = new Set<string>();
   const results: T[] = [];
 
   for (const item of items) {
-    // Key based on date + amount + time (hour and minute)
+    // Only deduplicate split-payment rows that share an HH:mm timestamp and flow type
     const timeKey = item.time ? item.time.slice(0, 5) : "";
-    const key = `${item.date}_${timeKey}_${item.amountCents}`;
+    if (!timeKey) {
+      results.push(item);
+      continue;
+    }
+
+    const typeKey = item.type ?? "";
+    const key = `${item.date}_${timeKey}_${typeKey}_${item.amountCents}`;
 
     if (seen.has(key)) {
-      // If we've already seen this exact amount on the same minute:
-      // If current item mentions "Saldo DANA", prefer it or keep the existing one
       continue;
     }
 
