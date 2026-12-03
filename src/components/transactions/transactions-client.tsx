@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { buildContinuousMonths } from "@/lib/transactions/month-range";
 import { TabularCurrency } from "@/components/ui/tabular-currency";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -421,16 +422,17 @@ export function TransactionsClient({
   };
 
   const months = React.useMemo(() => {
-    const base =
-      availableMonths && availableMonths.length > 0
-        ? [...availableMonths]
-        : Array.from(
-            new Set(initialTransactions.map((t) => t.date.slice(0, 7)).filter(Boolean))
-          );
-    if (!base.includes(nowYM)) {
-      base.push(nowYM);
+    if (availableMonths && availableMonths.length > 0) {
+      const base = [...availableMonths];
+      if (!base.includes(nowYM)) {
+        base.push(nowYM);
+      }
+      return base.sort().reverse();
     }
-    return base.sort().reverse();
+    return buildContinuousMonths(
+      initialTransactions.map((t) => t.date.slice(0, 7)),
+      nowYM
+    );
   }, [availableMonths, initialTransactions, nowYM]);
 
   const currentMonthIdx = months.indexOf(selectedMonth);

@@ -3,6 +3,7 @@ import { transactions, accounts, categories, subcategories } from "@/db/schema";
 import { desc, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { TransactionsClient } from "@/components/transactions/transactions-client";
+import { buildContinuousMonths } from "@/lib/transactions/month-range";
 
 export const dynamic = "force-dynamic";
 
@@ -58,8 +59,11 @@ export default async function TransactionsPage(props?: TransactionsPageProps) {
       .map((s) => ({ id: s.id, name: s.name })),
   }));
 
-  const availableMonths = Array.from(
-    new Set(txList.map((t) => t.date.slice(0, 7)).filter(Boolean))
+  const now = new Date();
+  const currentYM = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const availableMonths = buildContinuousMonths(
+    txList.map((t) => t.date.slice(0, 7)),
+    currentYM
   );
 
   return (
