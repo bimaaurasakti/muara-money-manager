@@ -8,15 +8,16 @@ import { usePrivacyStore } from "@/store/use-privacy-store";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
-  Wallet2,
-  Building2,
-  Smartphone,
-  TrendingUp,
   ArrowUpRight,
   ShieldCheck,
-  CreditCard,
+  User,
+  Users,
 } from "lucide-react";
 import Link from "next/link";
+import {
+  groupWalletsByOwner,
+  WalletGroupId,
+} from "@/lib/accounts/wallet-groups";
 
 export interface AccountsClientProps {
   initialAccounts: Account[];
@@ -32,8 +33,42 @@ function EmvChipSvg() {
 }
 
 export function AccountsClient({ initialAccounts }: AccountsClientProps) {
-  const [accountList, setAccountList] = React.useState<Account[]>(initialAccounts);
+  const [accountList] = React.useState<Account[]>(initialAccounts);
   const isBalanceHidden = usePrivacyStore((s) => s.isBalanceHidden);
+
+  const walletSections = React.useMemo(
+    () => groupWalletsByOwner(accountList),
+    [accountList]
+  );
+
+  const getSectionAccent = (groupId: WalletGroupId) => {
+    switch (groupId) {
+      case "baim":
+        return {
+          container: "border-emerald-500/25 bg-emerald-950/15",
+          iconBox: "bg-emerald-500/15 border-emerald-500/30 text-emerald-400",
+          badge: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
+          currencyColor: "income" as const,
+          Icon: User,
+        };
+      case "piya":
+        return {
+          container: "border-cyan-500/25 bg-cyan-950/15",
+          iconBox: "bg-cyan-500/15 border-cyan-500/30 text-cyan-400",
+          badge: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
+          currencyColor: "default" as const,
+          Icon: User,
+        };
+      default:
+        return {
+          container: "border-amber-500/20 bg-slate-900/60",
+          iconBox: "bg-amber-500/15 border-amber-500/30 text-amber-400",
+          badge: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+          currencyColor: "default" as const,
+          Icon: Users,
+        };
+    }
+  };
 
   const totalPositiveAssetsCents = accountList
     .filter((acc) => acc.currentBalance > 0)
@@ -153,59 +188,121 @@ export function AccountsClient({ initialAccounts }: AccountsClientProps) {
         </div>
       </Card>
 
-      {/* 16 Accounts Bento Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-        {accountList.map((acc) => {
-          const themeClass = getCardTheme(acc);
-          const maskedNumber = acc.accountNumber ? `•••• ${acc.accountNumber.slice(-4)}` : "Akun Terverifikasi";
+      {/* Wallet Sections: Baim, Piya, Bersama / Lainnya */}
+      <div className="space-y-8">
+        {walletSections.map((section) => {
+          const accent = getSectionAccent(section.id);
+          const SectionIcon = accent.Icon;
+          const headingId = `wallet-section-${section.id}`;
 
           return (
-            <Link
-              key={acc.id}
-              href={`/transactions?wallet=${encodeURIComponent(acc.name)}`}
-              className={`p-5 rounded-2xl border backdrop-blur-xl transition-all duration-200 hover:translate-y-[-3px] hover:shadow-2xl active:scale-[0.98] flex flex-col justify-between h-48 relative overflow-hidden group cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-400 focus:outline-none ${themeClass}`}
-              title={`Buka riwayat transaksi untuk ${acc.name}`}
-              aria-label={`Buka riwayat transaksi untuk ${acc.name}`}
+            <section
+              key={section.id}
+              aria-labelledby={headingId}
+              className="space-y-4"
             >
-              {/* Card Top: Chip & Type + Affordance Icon */}
-              <div className="flex items-center justify-between">
-                <EmvChipSvg />
-                <div className="flex items-center gap-1.5">
-                  {acc.currentBalance < 0 && (
-                    <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40">
-                      Minus
-                    </span>
-                  )}
-                  <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/10 text-white border border-white/10">
-                    {acc.type}
-                  </span>
-                  <div className="w-6 h-6 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-slate-400 group-hover:text-emerald-400 group-hover:bg-emerald-500/20 group-hover:border-emerald-500/30 transition-all duration-200">
-                    <ArrowUpRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+              {/* Section Header with Subtotal */}
+              <div
+                className={`rounded-2xl border backdrop-blur-xl px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${accent.container}`}
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`w-10 h-10 rounded-xl border flex items-center justify-center shrink-0 ${accent.iconBox}`}
+                  >
+                    <SectionIcon className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h2
+                        id={headingId}
+                        className="text-base sm:text-lg font-bold text-white tracking-tight"
+                      >
+                        {section.title}
+                      </h2>
+                      <span
+                        className={`text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full border ${accent.badge}`}
+                      >
+                        {section.accountCount} akun
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      {section.subtitle}
+                    </p>
                   </div>
                 </div>
-              </div>
 
-              {/* Card Middle: Account Name & Number */}
-              <div className="space-y-1 my-auto">
-                <h3 className="font-bold text-slate-100 text-sm tracking-tight truncate group-hover:text-emerald-300 transition-colors" title={acc.name}>
-                  {acc.name}
-                </h3>
-                <div className="font-mono text-[11px] text-slate-400">
-                  {maskedNumber}
+                <div className="flex items-center sm:flex-col sm:items-end justify-between border-t sm:border-t-0 border-white/[0.06] pt-2 sm:pt-0">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-slate-400">
+                    Subtotal Saldo
+                  </span>
+                  <TabularCurrency
+                    cents={section.netBalanceCents}
+                    size="md"
+                    color={section.netBalanceCents < 0 ? "expense" : accent.currencyColor}
+                    isMasked={isBalanceHidden}
+                  />
                 </div>
               </div>
 
-              {/* Card Bottom: Balance & Currency */}
-              <div className="pt-2 border-t border-white/[0.08] flex items-center justify-between">
-                <span className="text-[10px] font-mono text-slate-500 uppercase group-hover:text-slate-400 transition-colors">Saldo</span>
-                <TabularCurrency
-                  cents={acc.currentBalance}
-                  size="sm"
-                  color={acc.currentBalance < 0 ? "expense" : "default"}
-                  isMasked={isBalanceHidden}
-                />
+              {/* Section Cards Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                {section.accounts.map((acc) => {
+                  const themeClass = getCardTheme(acc);
+                  const maskedNumber = acc.accountNumber
+                    ? `•••• ${acc.accountNumber.slice(-4)}`
+                    : "Akun Terverifikasi";
+
+                  return (
+                    <Link
+                      key={acc.id}
+                      href={`/transactions?wallet=${encodeURIComponent(acc.name)}`}
+                      className={`p-5 rounded-2xl border backdrop-blur-xl transition-all duration-200 hover:translate-y-[-3px] hover:shadow-2xl active:scale-[0.98] flex flex-col justify-between h-48 relative overflow-hidden group cursor-pointer focus-visible:ring-2 focus-visible:ring-emerald-400 focus:outline-none ${themeClass}`}
+                      title={`Buka riwayat transaksi untuk ${acc.name}`}
+                      aria-label={`Buka riwayat transaksi untuk ${acc.name}`}
+                    >
+                      {/* Card Top: Chip & Type + Affordance Icon */}
+                      <div className="flex items-center justify-between">
+                        <EmvChipSvg />
+                        <div className="flex items-center gap-1.5">
+                          {acc.currentBalance < 0 && (
+                            <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/40">
+                              Minus
+                            </span>
+                          )}
+                          <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/10 text-white border border-white/10">
+                            {acc.type}
+                          </span>
+                          <div className="w-6 h-6 rounded-full bg-white/10 border border-white/10 flex items-center justify-center text-slate-400 group-hover:text-emerald-400 group-hover:bg-emerald-500/20 group-hover:border-emerald-500/30 transition-all duration-200">
+                            <ArrowUpRight className="w-3.5 h-3.5 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Card Middle: Account Name & Number */}
+                      <div className="space-y-1 my-auto">
+                        <h3 className="font-bold text-slate-100 text-sm tracking-tight truncate group-hover:text-emerald-300 transition-colors" title={acc.name}>
+                          {acc.name}
+                        </h3>
+                        <div className="font-mono text-[11px] text-slate-400">
+                          {maskedNumber}
+                        </div>
+                      </div>
+
+                      {/* Card Bottom: Balance & Currency */}
+                      <div className="pt-2 border-t border-white/[0.08] flex items-center justify-between">
+                        <span className="text-[10px] font-mono text-slate-500 uppercase group-hover:text-slate-400 transition-colors">Saldo</span>
+                        <TabularCurrency
+                          cents={acc.currentBalance}
+                          size="sm"
+                          color={acc.currentBalance < 0 ? "expense" : "default"}
+                          isMasked={isBalanceHidden}
+                        />
+                      </div>
+                    </Link>
+                  );
+                })}
               </div>
-            </Link>
+            </section>
           );
         })}
       </div>
