@@ -53,6 +53,7 @@ export function StagingTable({
   isCommitting = false,
 }: StagingTableProps) {
   const {
+    detectedAccountName,
     transactions,
     selectedRowIds,
     toggleSelectRow,
@@ -89,8 +90,9 @@ export function StagingTable({
       transactions,
       selectedRowIds,
       startingBalancesCents,
+      focusWalletName: detectedAccountName || undefined,
     });
-  }, [transactions, selectedRowIds, startingBalancesCents]);
+  }, [transactions, selectedRowIds, startingBalancesCents, detectedAccountName]);
 
   const handleStartEditBalance = (walletName: string, currentStartCents: number) => {
     setEditingWalletKey(walletName.toLowerCase());
@@ -165,9 +167,16 @@ export function StagingTable({
     .filter((t) => t.type === "EXPENSE")
     .reduce((acc, t) => acc + t.amountCents, 0);
 
+  const seenPairIds = new Set<string>();
   const totalTransferCents = transactions
     .filter((t) => t.type === "TRANSFER")
-    .reduce((acc, t) => acc + t.amountCents, 0) / 2; // single-sided volume
+    .reduce((acc, t) => {
+      if (t.transferPairId) {
+        if (seenPairIds.has(t.transferPairId)) return acc;
+        seenPairIds.add(t.transferPairId);
+      }
+      return acc + t.amountCents;
+    }, 0);
 
   return (
     <div className="space-y-4">
@@ -467,7 +476,7 @@ export function StagingTable({
 
                   <TableCell className="px-3 py-2.5 text-right whitespace-nowrap">
                     <TabularCurrency
-                      cents={tx.amountCents}
+                      cents={tx.type === "EXPENSE" ? -tx.amountCents : tx.amountCents}
                       size="sm"
                       color={
                         tx.type === "INCOME"

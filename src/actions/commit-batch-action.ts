@@ -121,7 +121,7 @@ export async function commitBatchAction(
         : categoryMap.get("⚠️ tidak terduga") || null;
 
       return {
-        id: st.id.startsWith("manual-") || st.id.startsWith("mandiri-") || st.id.startsWith("csv-") || st.id.startsWith("pdf-") || st.id.startsWith("img-")
+        id: st.id.startsWith("manual-") || st.id.startsWith("mandiri-") || st.id.startsWith("blu-csv-") || st.id.startsWith("csv-") || st.id.startsWith("pdf-") || st.id.startsWith("img-")
           ? crypto.randomUUID()
           : st.id,
         accountId: sourceAccId,

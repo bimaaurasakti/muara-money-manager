@@ -19,6 +19,8 @@ export interface SimulateStagingBalancesInput {
   selectedRowIds: string[];
   /** Starting balances in cents, keyed by lowercase wallet name */
   startingBalancesCents: Record<string, number>;
+  /** Optional primary wallet being imported; focuses summary cards and inbound transfer row balances */
+  focusWalletName?: string;
 }
 
 export interface SimulateStagingBalancesResult {
@@ -35,13 +37,17 @@ function getTransactionDeltaCents(tx: CandidateTransaction): number {
 /**
  * Simulates per-wallet chronological running balances for staging import rows.
  * Only rows present in `selectedRowIds` modify the running balance.
+ * For TRANSFER rows with a distinct `targetWalletName`, both source (-amount)
+ * and target (+amount) wallets are updated.
  */
 export function simulateStagingBalances({
   transactions,
   selectedRowIds,
   startingBalancesCents,
+  focusWalletName,
 }: SimulateStagingBalancesInput): SimulateStagingBalancesResult {
   const selectedSet = new Set(selectedRowIds);
+  const focusWalletKey = focusWalletName?.trim().toLowerCase() || null;
 
   const chronological = transactions
     .map((tx, index) => ({ tx, index }))
@@ -63,12 +69,8 @@ export function simulateStagingBalances({
   const selectedCountByWallet = new Map<string, number>();
   const walletOrder: string[] = [];
 
-  const rowBalances: Record<string, SimulatedRowBalance> = {};
-
-  for (const { tx } of chronological) {
-    const rawWallet = tx.sourceWalletName || "Unknown Wallet";
+  const ensureWallet = (rawWallet: string): string => {
     const walletKey = rawWallet.toLowerCase();
-
     if (!runningByWallet.has(walletKey)) {
       const startCents = startingBalancesCents[walletKey] ?? 0;
       runningByWallet.set(walletKey, startCents);
@@ -77,25 +79,56 @@ export function simulateStagingBalances({
       selectedCountByWallet.set(walletKey, 0);
       walletOrder.push(walletKey);
     }
+    return walletKey;
+  };
 
-    const currentBalance = runningByWallet.get(walletKey)!;
+  const rowBalances: Record<string, SimulatedRowBalance> = {};
+
+  for (const { tx } of chronological) {
+    const rawSource = tx.sourceWalletName || "Unknown Wallet";
+    const sourceKey = ensureWallet(rawSource);
+
+    const rawTarget = tx.type === "TRANSFER" && tx.targetWalletName ? tx.targetWalletName : null;
+    const targetKey =
+      rawTarget && rawTarget.toLowerCase() !== sourceKey ? ensureWallet(rawTarget) : null;
+
     const isApplied = selectedSet.has(tx.id);
-    const deltaCents = isApplied ? getTransactionDeltaCents(tx) : 0;
-    const balanceAfterCents = currentBalance + deltaCents;
+    const sourceDeltaCents = isApplied ? getTransactionDeltaCents(tx) : 0;
+    const sourceBalanceAfter = runningByWallet.get(sourceKey)! + sourceDeltaCents;
+    runningByWallet.set(sourceKey, sourceBalanceAfter);
 
-    runningByWallet.set(walletKey, balanceAfterCents);
     if (isApplied) {
-      selectedCountByWallet.set(walletKey, (selectedCountByWallet.get(walletKey) ?? 0) + 1);
+      selectedCountByWallet.set(sourceKey, (selectedCountByWallet.get(sourceKey) ?? 0) + 1);
     }
 
-    rowBalances[tx.id] = {
-      balanceAfterCents,
-      deltaCents,
-      applied: isApplied,
-    };
+    let targetBalanceAfter: number | null = null;
+    if (targetKey) {
+      const targetDeltaCents = isApplied ? tx.amountCents : 0;
+      targetBalanceAfter = runningByWallet.get(targetKey)! + targetDeltaCents;
+      runningByWallet.set(targetKey, targetBalanceAfter);
+      if (isApplied) {
+        selectedCountByWallet.set(targetKey, (selectedCountByWallet.get(targetKey) ?? 0) + 1);
+      }
+    }
+
+    const showTargetRow = Boolean(focusWalletKey && targetKey && targetKey === focusWalletKey);
+    rowBalances[tx.id] = showTargetRow
+      ? {
+          balanceAfterCents: targetBalanceAfter!,
+          deltaCents: isApplied ? tx.amountCents : 0,
+          applied: isApplied,
+        }
+      : {
+          balanceAfterCents: sourceBalanceAfter,
+          deltaCents: sourceDeltaCents,
+          applied: isApplied,
+        };
   }
 
-  const walletSummaries: WalletSimulationSummary[] = walletOrder.map((walletKey) => {
+  const summaryKeys =
+    focusWalletKey && runningByWallet.has(focusWalletKey) ? [focusWalletKey] : walletOrder;
+
+  const walletSummaries: WalletSimulationSummary[] = summaryKeys.map((walletKey) => {
     const startingBalanceCents = startingByWallet.get(walletKey) ?? 0;
     const projectedBalanceCents = runningByWallet.get(walletKey) ?? startingBalanceCents;
     return {
