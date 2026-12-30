@@ -1,6 +1,7 @@
 "use server";
 
 import { db } from "@/db";
+import { isTransientNetworkError } from "@/db/retry";
 import { accounts, importBatches, transactions } from "@/db/schema";
 import { decryptAndParseMandiriExcel } from "@/lib/parser/excel-decryptor";
 import { parseBluCsv, preprocessBluCsv } from "@/lib/parser/file-preprocessor";
@@ -588,6 +589,14 @@ export async function ingestDocumentAction(formData: FormData): Promise<IngestAc
       newCount,
     };
   } catch (error: any) {
+    console.error("[IngestAction] Failed:", error?.message || error, error?.cause || "");
+    if (isTransientNetworkError(error)) {
+      return {
+        success: false,
+        message:
+          "Koneksi ke database Turso sempat terputus (timeout jaringan). Silakan coba klik 'Mulai Analisis & Ekstraksi' kembali.",
+      };
+    }
     return {
       success: false,
       message: error?.message || "Failed to ingest financial document.",

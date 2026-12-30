@@ -2,6 +2,7 @@ import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import * as schema from "./schema";
 import { ensureDatabaseInitialized } from "./bootstrap";
+import { isReadOnlySql, withTransientRetry } from "./retry";
 
 const url = process.env.TURSO_DATABASE_URL || "file:local.db";
 const authToken = process.env.TURSO_AUTH_TOKEN || undefined;
@@ -43,11 +44,14 @@ const origExecute = client.execute.bind(client);
 const origBatch = client.batch.bind(client);
 
 client.execute = async function (stmt) {
+  const sqlStr = typeof stmt === "object" ? stmt.sql : String(stmt);
   if (!isInitialized && !isInitializing) {
-    const sqlStr = typeof stmt === "object" ? stmt.sql : String(stmt);
     if (!sqlStr.includes("sqlite_master")) {
       await checkAndInitialize();
     }
+  }
+  if (isReadOnlySql(sqlStr)) {
+    return withTransientRetry(() => origExecute(stmt), { maxRetries: 2, baseDelayMs: 300 });
   }
   return origExecute(stmt);
 };
